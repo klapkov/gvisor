@@ -206,6 +206,15 @@ type MemoryFile struct {
 	// failed async page loading.
 	asyncPageLoad atomic.Pointer[asyncMemoryFileLoad]
 
+	// allocWatch, if non-nil, is called after allocations once at least
+	// allocWatchStride bytes were allocated since the previous call. See
+	// SetAllocationWatch.
+	allocWatch atomic.Pointer[func()]
+
+	// allocSinceWatch is the number of bytes allocated since allocWatch was
+	// last called.
+	allocSinceWatch atomicbitops.Uint64
+
 	// file is the backing file. The file pointer is immutable.
 	file *os.File
 
@@ -634,6 +643,7 @@ func (f *MemoryFile) Allocate(length uint64, opts AllocOpts) (memmap.FileRange, 
 	if err != nil {
 		return fr, err
 	}
+	f.noteAllocation(length)
 
 	var dsts safemem.BlockSeq
 	if alloc.willCommit {
@@ -1843,6 +1853,35 @@ func (f *MemoryFile) TotalUsage() (uint64, error) {
 		return 0, err
 	}
 	return uint64(stat.Blocks * 512), nil
+}
+
+// allocWatchStride is the number of allocated bytes between calls to the
+// allocation watch. It bounds both the watch overhead and the amount of
+// memory that can be allocated without the watch observing it.
+const allocWatchStride = 1 << 20
+
+// SetAllocationWatch sets fn to be called from Allocate after every
+// allocWatchStride bytes of allocations, or clears the watch if fn is nil. fn
+// runs on the allocating goroutine, possibly with memory manager locks held,
+// so it must not block or allocate from f.
+func (f *MemoryFile) SetAllocationWatch(fn func()) {
+	if fn == nil {
+		f.allocWatch.Store(nil)
+		return
+	}
+	f.allocWatch.Store(&fn)
+}
+
+func (f *MemoryFile) noteAllocation(length uint64) {
+	fn := f.allocWatch.Load()
+	if fn == nil {
+		return
+	}
+	if f.allocSinceWatch.Add(length) < allocWatchStride {
+		return
+	}
+	f.allocSinceWatch.Store(0)
+	(*fn)()
 }
 
 // TotalSize returns the current size of the backing file in bytes, which is an

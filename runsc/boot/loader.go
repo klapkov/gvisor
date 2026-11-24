@@ -215,6 +215,10 @@ type Loader struct {
 
 	watchdog *watchdog.Watchdog
 
+	// oomKiller kills the largest process when sandbox memory nears the
+	// container memory limit. It is nil when disabled.
+	oomKiller *kernel.OOMKiller
+
 	// stopSignalForwarding disables forwarding of signals to the sandboxed
 	// container. It should be called when a sandbox is destroyed.
 	stopSignalForwarding func()
@@ -895,6 +899,12 @@ func New(args Args) (*Loader, error) {
 		log.Infof("Setting total memory to %.2f GB", float64(args.TotalMem)/(1<<30))
 	}
 
+	oomKiller, err := startOOMKiller(l.k, args.Conf.OOMKillReserveMB, args.TotalMem, args.TotalHostMem)
+	if err != nil {
+		return nil, fmt.Errorf("starting OOM killer: %w", err)
+	}
+	l.oomKiller = oomKiller
+
 	cpufs := cpuid.HostFeatureSet()
 	if value, ok := args.Spec.Annotations[specutils.AnnotationCPUFeatures]; ok {
 		allowedFeatures := make(map[cpuid.Feature]struct{})
@@ -1162,6 +1172,9 @@ func (l *Loader) Destroy() {
 		l.stopSignalForwarding()
 	}
 	l.watchdog.Stop()
+	if l.oomKiller != nil {
+		l.oomKiller.Stop()
+	}
 
 	ctx := l.k.SupervisorContext()
 	l.mu.Lock()

@@ -348,6 +348,13 @@ type Config struct {
 	// disables the cap.
 	SandboxCPUNumCap int `flag:"sandbox-cpu-num-cap"`
 
+	// OOMKillReserveMB enables the sentry OOM killer for sandboxes with a
+	// memory limit. When the sandbox's memory file usage reaches the limit
+	// minus this reserve, the sentry kills the process with the largest
+	// resident set. The reserve must cover the sentry and gofer memory that
+	// the host charges to the container cgroup. Zero disables the killer.
+	OOMKillReserveMB int `flag:"oom-kill-reserve-mb"`
+
 	// Allows overriding of flags in OCI annotations.
 	AllowFlagOverride bool `flag:"allow-flag-override"`
 

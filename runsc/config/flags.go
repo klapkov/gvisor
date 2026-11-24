@@ -122,6 +122,7 @@ func RegisterFlags(flagSet *flag.FlagSet) {
 	flagSet.Var(leakModePtr(refs.NoLeakChecking), "ref-leak-mode", "sets reference leak check mode: disabled (default), log-names, log-traces.")
 	flagSet.Bool("cpu-num-from-quota", true, "set cpu number to cpu quota (least integer greater or equal to quota value, but not less than 2)")
 	flagSet.Int("sandbox-cpu-num-cap", 0, "limit the CPU count exposed to each sandbox; 0 disables the cap")
+	flagSet.Int("oom-kill-reserve-mb", 130, "kill the largest process when sandbox memory reaches the container memory limit minus this many MiB, so the host does not kill the sentry; 0 disables")
 	flagSet.Bool(flagOCISeccomp, false, "Enables loading OCI seccomp filters inside the sandbox.")
 	flagSet.Bool("enable-core-tags", false, "enables core tagging. Requires host linux kernel >= 5.14.")
 	flagSet.Var(SignalUnkillableNone.Ptr(), "signal-unkillable-policy", "controls protection of PID namespace init processes from signals under Linux SIGNAL_UNKILLABLE semantics: none (default) or linux.")

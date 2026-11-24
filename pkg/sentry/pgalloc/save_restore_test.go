@@ -417,3 +417,29 @@ func BenchmarkSaveToDiskBacked(b *testing.B) {
 		})
 	}
 }
+
+func TestAllocationWatchStride(t *testing.T) {
+	f := newSaveTestMemoryFile(t, "", false)
+	calls := 0
+	f.SetAllocationWatch(func() { calls++ })
+	const half = allocWatchStride / 2
+	for i := 0; i < 4; i++ {
+		fr, err := f.Allocate(half, AllocOpts{Mode: AllocateUncommitted})
+		if err != nil {
+			t.Fatalf("Allocate: %v", err)
+		}
+		t.Cleanup(func() { f.DecRef(fr) })
+	}
+	if calls != 2 {
+		t.Errorf("watch called %d times for %d bytes, want 2", calls, 4*half)
+	}
+	f.SetAllocationWatch(nil)
+	fr, err := f.Allocate(allocWatchStride, AllocOpts{Mode: AllocateUncommitted})
+	if err != nil {
+		t.Fatalf("Allocate: %v", err)
+	}
+	t.Cleanup(func() { f.DecRef(fr) })
+	if calls != 2 {
+		t.Errorf("watch called after it was cleared")
+	}
+}

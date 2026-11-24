@@ -22,6 +22,7 @@ go_library(
         "mount_hints.go",
         "network.go",
         "nvproxy.go",
+        "oom.go",
         "procfs_dump.go",
         "restore.go",
         "restore_impl.go",
@@ -221,4 +222,11 @@ go_test(
         "@com_github_opencontainers_runtime_spec//specs-go:go_default_library",
         "@org_golang_x_sys//unix:go_default_library",
     ],
+)
+
+go_test(
+    name = "oom_test",
+    size = "small",
+    srcs = ["oom_test.go"],
+    embed = [":boot"],
 )
