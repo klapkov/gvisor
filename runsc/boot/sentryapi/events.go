@@ -62,6 +62,14 @@ type Pids struct {
 	Limit   uint64 `json:"limit,omitempty"`
 }
 
+// Keys in Memory.Raw for the sentry OOM killer: the number of kills sent and
+// the time of the latest kill in Unix nanoseconds. The shim
+// (pkg/shim/v1/runsc) reads them under the same names.
+const (
+	SentryOOMKillsKey    = "sentry_oom_kills"
+	SentryOOMLastKillKey = "sentry_oom_last_kill_unix_ns"
+)
+
 // MemoryEntry contains stats on a kind of memory.
 type MemoryEntry struct {
 	Limit   uint64 `json:"limit"`

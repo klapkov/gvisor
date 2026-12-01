@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/BurntSushi/toml"
 	cgroups "github.com/containerd/cgroups/v3"
@@ -38,6 +39,7 @@ import (
 	"github.com/containerd/log"
 	typeurl "github.com/containerd/typeurl/v2"
 	"github.com/sirupsen/logrus"
+	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/types/known/anypb"
 	"gvisor.dev/gvisor/pkg/cleanup"
 	"gvisor.dev/gvisor/pkg/shim/v1/extension"
@@ -72,6 +74,57 @@ type Container struct {
 
 	// cgroup is the cgroups mode that is being used by the container.
 	cgroup CgroupMode
+
+	// sentryOOMKills is the sentry OOM kill count seen at the last
+	// SIGKILL exit.
+	//
+	// +checklocks:eventMu
+	sentryOOMKills uint64
+}
+
+// Keys in the stats event's memory.raw, set by the sentry OOM killer. They
+// match sentryapi.SentryOOMKillsKey and sentryapi.SentryOOMLastKillKey.
+const (
+	sentryOOMKillsKey    = "sentry_oom_kills"
+	sentryOOMLastKillKey = "sentry_oom_last_kill_unix_ns"
+
+	// sentryOOMExitWindow bounds how long after a sentry OOM kill a SIGKILL
+	// exit is attributed to it. The victim exits within milliseconds of the
+	// kill; the window keeps an old kill of some other process from labelling
+	// an unrelated later SIGKILL, such as a stop after its grace period.
+	sentryOOMExitWindow = 10 * time.Second
+
+	sentryOOMStatsTimeout = 5 * time.Second
+)
+
+// sentryOOMKilled reports whether a process exit with status was caused by
+// the sentry OOM killer. The sentry kills before the host memory cgroup
+// limit, so the host never records an OOM kill and the cgroup watcher has
+// nothing to publish.
+//
+// +checklocks:c.eventMu
+func (c *Container) sentryOOMKilled(ctx context.Context, status int) bool {
+	if status != 128+int(unix.SIGKILL) || c.task == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, sentryOOMStatsTimeout)
+	defer cancel()
+	stats, err := c.task.Stats(ctx, c.ID)
+	if err != nil {
+		log.L.Warningf("Reading sentry OOM kills for %s: %v", c.ID, err)
+		return false
+	}
+	if stats == nil {
+		return false
+	}
+	kills, ok := stats.Memory.Raw[sentryOOMKillsKey]
+	if !ok {
+		return false
+	}
+	last := time.Unix(0, int64(stats.Memory.Raw[sentryOOMLastKillKey]))
+	killed := kills > c.sentryOOMKills && time.Since(last) < sentryOOMExitWindow
+	c.sentryOOMKills = kills
+	return killed
 }
 
 // ContainerConfig contains configuration for creating a container.

@@ -70,6 +70,16 @@ func (cm *containerManager) Event(cid *string, out *sentryapi.EventOut) error {
 	}
 	out.Event.Data.Pids.Current = uint64(pids)
 
+	// The sentry OOM killer's kills never reach the host memory cgroup, so
+	// the shim reads this counter to report them as OOM kills.
+	if cm.l.oomKiller != nil {
+		kills, last := cm.l.oomKiller.Kills()
+		out.Event.Data.Memory.Raw = map[string]uint64{
+			sentryapi.SentryOOMKillsKey:    kills,
+			sentryapi.SentryOOMLastKillKey: uint64(last),
+		}
+	}
+
 	networkStats, err := cm.l.networkStats()
 	if err != nil {
 		return err

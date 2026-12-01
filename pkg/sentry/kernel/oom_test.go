@@ -15,6 +15,7 @@
 package kernel
 
 import (
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -206,5 +207,47 @@ func TestOOMKillerWaitsForVictimBeforeNextKill(t *testing.T) {
 	case tgid := <-s.killed:
 		t.Fatalf("killed pid %d after usage dropped below the threshold", tgid)
 	case <-time.After(5 * oomPollInterval):
+	}
+}
+
+func TestOOMKillerCountsKills(t *testing.T) {
+	s := &fakeOOMSandbox{
+		procs:  map[ThreadID]uint64{2: 60 << 20, 3: 70 << 20},
+		killed: make(chan ThreadID, 4),
+	}
+	var countAtKill uint64
+	fail := true
+	kill := func(c oomCandidate) error {
+		if fail {
+			return fmt.Errorf("injected")
+		}
+		return s.kill(c)
+	}
+	var o *OOMKiller
+	o = newOOMKiller(100<<20, s.usage, s.collect, func(c oomCandidate) error {
+		// The shim may read the counter as soon as the victim exits, so the
+		// kill must already be counted when the signal is sent.
+		countAtKill, _ = o.Kills()
+		return kill(c)
+	}, s.alive)
+
+	if _, killed := o.check(); killed {
+		t.Fatal("check reported a kill that failed")
+	}
+	if n, _ := o.Kills(); n != 0 {
+		t.Fatalf("Kills() = %d after a failed kill, want 0", n)
+	}
+
+	fail = false
+	before := time.Now().UnixNano()
+	if _, killed := o.check(); !killed {
+		t.Fatal("no kill above the threshold")
+	}
+	n, last := o.Kills()
+	if n != 1 || countAtKill != 1 {
+		t.Errorf("Kills() = %d, count seen by kill = %d; want 1 and 1", n, countAtKill)
+	}
+	if last < before || last > time.Now().UnixNano() {
+		t.Errorf("last kill time %d outside [%d, now]", last, before)
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/atomicbitops"
 	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/sentry/mm"
 )
@@ -79,6 +80,13 @@ type OOMKiller struct {
 	kill      func(c oomCandidate) error
 	alive     func(c oomCandidate) bool
 
+	// kills counts the kills sent and lastKill is the time of the latest one
+	// in Unix nanoseconds. The shim reads both through the stats event to
+	// report a sentry kill as an OOM, because the host memory cgroup never
+	// sees one.
+	kills    atomicbitops.Uint64
+	lastKill atomicbitops.Int64
+
 	wake chan struct{}
 	stop chan struct{}
 	done chan struct{}
@@ -124,6 +132,12 @@ func (o *OOMKiller) notify() {
 	case o.wake <- struct{}{}:
 	default:
 	}
+}
+
+// Kills returns the number of kills sent so far and the time of the latest
+// one in Unix nanoseconds, or 0 if there was none.
+func (o *OOMKiller) Kills() (uint64, int64) {
+	return o.kills.Load(), o.lastKill.Load()
 }
 
 // Stop stops the killer and waits for it to exit.
@@ -174,7 +188,12 @@ func (o *OOMKiller) check() (oomCandidate, bool) {
 		return oomCandidate{}, false
 	}
 	c := cands[i]
+	// Count the kill before sending it: the shim may read the counter as soon
+	// as the victim exits.
+	o.lastKill.Store(time.Now().UnixNano())
+	o.kills.Add(1)
 	if err := o.kill(c); err != nil {
+		o.kills.Add(^uint64(0))
 		log.Warningf("OOM killer: killing pid %d (%s): %v", c.tgid, c.name, err)
 		return oomCandidate{}, false
 	}

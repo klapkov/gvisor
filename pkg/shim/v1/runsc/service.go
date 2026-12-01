@@ -800,7 +800,10 @@ func (s *runscService) checkProcesses(ctx context.Context, e proc.Exit) {
 		e.Status = 128 + int(unix.SIGKILL)
 	}
 	p.SetExited(e.Status)
-	if oom == oomKilledUnpublished {
+	// A sentry OOM kill leaves no trace in the host cgroup, so oom is
+	// oomNotKilled for it. Publish the TaskOOM before the TaskExit so that
+	// consumers see it when they handle the exit.
+	if oom == oomKilledUnpublished || (oom == oomNotKilled && exitingContainer.sentryOOMKilled(ctx, e.Status)) {
 		s.send(&events.TaskOOM{ContainerID: containerID})
 	}
 	s.send(&events.TaskExit{
