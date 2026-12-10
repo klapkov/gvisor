@@ -15,13 +15,17 @@
 package boot
 
 import (
+	"os"
 	"reflect"
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/abi/linux"
 	"gvisor.dev/gvisor/pkg/hostarch"
 	"gvisor.dev/gvisor/pkg/safemem"
+	"gvisor.dev/gvisor/pkg/sentry/fsutil"
+	"gvisor.dev/gvisor/pkg/sentry/memmap"
 	"gvisor.dev/gvisor/pkg/sentry/pgalloc"
 	"gvisor.dev/gvisor/pkg/sentry/usage"
 	"gvisor.dev/gvisor/runsc/boot/sentryapi"
@@ -184,5 +188,80 @@ func TestSandboxStatsEvent(t *testing.T) {
 	}
 	if err := l.ctrl.manager.Event(new(string), new(sentryapi.EventOut)); err == nil {
 		t.Fatal("stats accepted a missing container")
+	}
+}
+
+// TestSandboxStatsExcludeMappedFileRanges checks that host file ranges mapped
+// into the sandbox do not count as sandbox memory usage. The sentry accounts
+// such ranges as usage.Mapped by their full length when a guest mapping takes
+// a reference, whether or not any page is resident. The pages are host page
+// cache: shared between sandboxes and reclaimable, as with runc, whose Garden
+// metric excludes inactive file pages.
+func TestSandboxStatsExcludeMappedFileRanges(t *testing.T) {
+	spec := testSpec()
+	spec.Process.Args = []string{"/bin/sleep", "60"}
+	spec.Annotations = map[string]string{specutils.AnnotationStatsScope: "sandbox"}
+	l, cleanup, err := createLoader(testConfig(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := l.k.Start(); err != nil {
+			t.Error(err)
+		}
+		l.k.Kill(linux.WaitStatusTerminationSignal(linux.SIGKILL))
+		l.k.WaitExited()
+		cleanup()
+		l.Destroy()
+	}()
+	tg, _, err := l.createContainerProcess(&l.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.processes[execID{cid: l.sandboxID}].tg = tg
+	event := func() sentryapi.EventOut {
+		t.Helper()
+		var out sentryapi.EventOut
+		cid := l.sandboxID
+		if err := l.ctrl.manager.Event(&cid, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	// A sparse host file: mapping it references no resident pages.
+	const fileSize, mapped = 64 << 20, 32 << 20
+	hf, err := os.CreateTemp(t.TempDir(), "mapped")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hf.Close()
+	if err := hf.Truncate(fileSize); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := unix.Dup(int(hf.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mf fsutil.MmapCachedFile
+	mf.SetFD(fd)
+	defer mf.MappableRelease()
+
+	before := event()
+	mappedBefore, _ := usage.MemoryAccounting.Copy()
+	fr := memmap.FileRange{Start: 0, End: mapped}
+	mf.IncRef(fr, 0)
+	defer mf.DecRef(fr)
+	mappedAfter, _ := usage.MemoryAccounting.Copy()
+	after := event()
+
+	if got := mappedAfter.Mapped - mappedBefore.Mapped; got != mapped {
+		t.Fatalf("fixture: Mapped grew by %d, want %d", got, mapped)
+	}
+	// Allow small unrelated sentry allocations between the two events, but not
+	// the mapped range.
+	if after.Event.Data.Memory.Usage.Usage >= before.Event.Data.Memory.Usage.Usage+mapped/2 {
+		t.Fatalf("sandbox usage counted a mapped, non-resident file range: before=%d after=%d (mapped %d)",
+			before.Event.Data.Memory.Usage.Usage, after.Event.Data.Memory.Usage.Usage, mapped)
 	}
 }
