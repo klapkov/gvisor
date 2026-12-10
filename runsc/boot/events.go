@@ -54,6 +54,15 @@ func (cm *containerManager) getUsageFromCgroups(file controlapi.CgroupControlFil
 	return strconv.ParseUint(val, 10, 64)
 }
 
+// sandboxMemoryUsage returns the memory the sandbox uses, for sandbox-scoped
+// stats. It excludes usage.Mapped: the full length of host file ranges that
+// guest mappings reference, counted whether or not the pages are resident.
+// Those pages are host page cache, shared between sandboxes and reclaimable;
+// runc's equivalent Garden metric does not count inactive file pages either.
+func sandboxMemoryUsage(mem controlapi.MemoryUsage) uint64 {
+	return mem.Total - mem.Mapped
+}
+
 // Event gets the events from the container.
 func (cm *containerManager) Event(cid *string, out *sentryapi.EventOut) error {
 	*out = sentryapi.EventOut{
@@ -96,7 +105,7 @@ func (cm *containerManager) Event(cid *string, out *sentryapi.EventOut) error {
 		if err := collector.Collect(&controlapi.MemoryUsageOpts{Full: true}, &mem); err != nil {
 			return fmt.Errorf("collecting sandbox memory usage: %w", err)
 		}
-		out.Event.Data.Memory.Usage.Usage = mem.Total
+		out.Event.Data.Memory.Usage.Usage = sandboxMemoryUsage(mem)
 		out.Event.Data.Memory.Cache = mem.PageCache
 		// Kernel CPUStats is cumulative, including exited tasks. Summing only
 		// the currently registered containers would lose usage on pea deletion.
