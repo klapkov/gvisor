@@ -24,6 +24,7 @@ import (
 	"gvisor.dev/gvisor/pkg/safemem"
 	"gvisor.dev/gvisor/pkg/sentry/pgalloc"
 	"gvisor.dev/gvisor/pkg/sentry/usage"
+	"gvisor.dev/gvisor/runsc/boot/sentryapi"
 	"gvisor.dev/gvisor/runsc/specutils"
 )
 
@@ -72,9 +73,9 @@ func TestSandboxStatsEvent(t *testing.T) {
 	}
 	l.processes[execID{cid: childID}] = &execProcess{tg: child}
 	l.containerIDs[childID] = childID
-	event := func(cid string) EventOut {
+	event := func(cid string) sentryapi.EventOut {
 		t.Helper()
-		var out EventOut
+		var out sentryapi.EventOut
 		if err := l.ctrl.manager.Event(&cid, &out); err != nil {
 			t.Fatal(err)
 		}
@@ -112,7 +113,7 @@ func TestSandboxStatsEvent(t *testing.T) {
 	// complete committed allocation, but allow at most five seconds to observe
 	// it through the real collector rather than assuming an immediate scan.
 	deadline := time.Now().Add(5 * time.Second)
-	var after EventOut
+	var after sentryapi.EventOut
 	t.Run("resident-memory", func(t *testing.T) {
 		for {
 			after = event(l.sandboxID)
@@ -148,7 +149,7 @@ func TestSandboxStatsEvent(t *testing.T) {
 	// The busy child must accumulate measured CPU within five seconds. Kill
 	// and remove it, then verify that the parent's cumulative total survives.
 	deadline = time.Now().Add(5 * time.Second)
-	var running EventOut
+	var running sentryapi.EventOut
 	for {
 		running = event(l.sandboxID)
 		childCPU := child.CPUStats()
@@ -181,7 +182,7 @@ func TestSandboxStatsEvent(t *testing.T) {
 	if removed.Event.Data.Pids.Current != 1 {
 		t.Fatalf("post-delete PIDs = %d, want 1", removed.Event.Data.Pids.Current)
 	}
-	if err := l.ctrl.manager.Event(new(string), new(EventOut)); err == nil {
+	if err := l.ctrl.manager.Event(new(string), new(sentryapi.EventOut)); err == nil {
 		t.Fatal("stats accepted a missing container")
 	}
 }
