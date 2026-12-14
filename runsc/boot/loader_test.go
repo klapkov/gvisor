@@ -19,7 +19,6 @@ import (
 	"math/rand"
 	"net"
 	"os"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -177,14 +176,14 @@ func TestRecreateFailedSubcontainer(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.failedToStart[cid] = struct{}{}
-	if got := l.containerRuntimeState(cid); got != RuntimeStateStopped {
+	if got := l.containerRuntimeState(cid); got != sentryapi.RuntimeStateStopped {
 		t.Fatalf("failed Start state = %v", got)
 	}
 	// An ID collision must preserve the existing incarnation's failure.
 	if err := l.createSubcontainer(cid, nil); err == nil {
 		t.Fatal("duplicate Create succeeded")
 	}
-	if got := l.containerRuntimeState(cid); got != RuntimeStateStopped {
+	if got := l.containerRuntimeState(cid); got != sentryapi.RuntimeStateStopped {
 		t.Fatalf("duplicate Create cleared failure: %v", got)
 	}
 	if err := l.destroySubcontainer(cid); err != nil {
@@ -193,7 +192,7 @@ func TestRecreateFailedSubcontainer(t *testing.T) {
 	if err := l.createSubcontainer(cid, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := l.containerRuntimeState(cid); got != RuntimeStateCreating {
+	if got := l.containerRuntimeState(cid); got != sentryapi.RuntimeStateCreating {
 		t.Fatalf("recreated state = %v, want creating", got)
 	}
 }
